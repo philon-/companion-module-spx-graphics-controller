@@ -1,3 +1,17 @@
+const { InstanceStatus } = require('@companion-module/base')
+const { buildRequest, redact } = require('./request')
+
+// 401/403, or (SPX versions before 401 responses) a 200 with an API key error.
+function isAuthFailure(status, text) {
+	if (status === 401 || status === 403) return true
+	if (status !== 200) return false
+	try {
+		return /api ?key/i.test(JSON.parse(text).error || '')
+	} catch (e) {
+		return false
+	}
+}
+
 module.exports = {
 	// Define and expose available actions to SPX
 	initActions: function () {
@@ -170,7 +184,7 @@ module.exports = {
 					label: 'JSON body',
 					id: 'body',
 					default:
-						'"casparServer": "OVERLAY", "casparChannel": "1", "casparLayer": "20", "webplayoutLayer": "20", "relativeTemplatePath": "vendor/pack/templatefile.html", "command": "play"',
+						'{"casparServer": "OVERLAY", "casparChannel": "1", "casparLayer": "20", "webplayoutLayer": "20", "relativeTemplatePath": "vendor/pack/templatefile.html", "command": "play"}',
 				},
 			],
 			callback: function (action) {
@@ -245,94 +259,41 @@ module.exports = {
 	},
 
 	// Select action and make API call
-	doAction: function (act) {
-		const opt = act.options
-		let cmd, method
-
-		switch (act.actionId) {
-			case 'play':
-				method = 'GET'
-				cmd = `http://${this.config.host}:${this.config.port}/api/v1/item/play`
-				break
-			case 'play_ID':
-				method = 'GET'
-				cmd = `http://${this.config.host}:${this.config.port}/api/v1/item/play/${opt.id}`
-				break
-			case 'continue':
-				method = 'GET'
-				cmd = `http://${this.config.host}:${this.config.port}/api/v1/item/continue`
-				break
-			case 'continue_ID':
-				method = 'GET'
-				cmd = `http://${this.config.host}:${this.config.port}/api/v1/item/continue/${opt.id}`
-				break
-			case 'stop':
-				method = 'GET'
-				cmd = `http://${this.config.host}:${this.config.port}/api/v1/item/stop`
-				break
-			case 'stop_ID':
-				method = 'GET'
-				cmd = `http://${this.config.host}:${this.config.port}/api/v1/item/stop/${opt.id}`
-				break
-			case 'focusFirst':
-				method = 'GET'
-				cmd = `http://${this.config.host}:${this.config.port}/api/v1/rundown/focusFirst`
-				break
-			case 'focusNext':
-				method = 'GET'
-				cmd = `http://${this.config.host}:${this.config.port}/api/v1/rundown/focusNext`
-				break
-			case 'focusPrevious':
-				method = 'GET'
-				cmd = `http://${this.config.host}:${this.config.port}/api/v1/rundown/focusPrevious`
-				break
-			case 'focusLast':
-				method = 'GET'
-				cmd = `http://${this.config.host}:${this.config.port}/api/v1/rundown/focusLast`
-				break
-			case 'stopAllLayers':
-				method = 'GET'
-				cmd = `http://${this.config.host}:${this.config.port}/api/v1/rundown/stopAllLayers`
-				break
-			case 'openRundown':
-				method = 'GET'
-				cmd = `http://${this.config.host}:${this.config.port}/api/v1/rundown/load?file=${opt.rundown}`
-				break
-			case 'directplayout':
-				method = 'POST'
-				cmd = `http://${this.config.host}:${this.config.port}/api/v1/directplayout`
-				break
-			case 'invokeTemplateFunction':
-				method = 'GET'
-				cmd = `http://${this.config.host}:${this.config.port}/api/v1/invokeTemplateFunction?playserver=${playserver}&playchannel=${playchannel}&playlayer=${playlayer}&webplayout=${webplayout}&function=${customfunction}&params=${params}`
-				break
-			case 'controlRundownItem':
-				method = 'GET'
-				cmd = `http://${this.config.host}:${this.config.port}/api/v1/controlRundownItemByID?file=${opt.file}&item=${opt.id}&command=${opt.command}`
-				break
+	doAction: async function (act) {
+		let request
+		try {
+			request = buildRequest(act.actionId, act.options, this.config)
+		} catch (error) {
+			this.log('error', `${act.actionId}: ${error.message}`)
+			return
 		}
-		console.log(cmd);
-		if (cmd != undefined) {
-			switch (method) {
-				case 'GET':
-					fetch(cmd)
-						.then((res) => res.text())
-						.then((body) => this.log('info', body))
-						.catch((err) => console.log(err))
-					break
+		this.log('debug', `${request.method} ${redact(request.url)}`)
 
-				case 'POST':
-					console.log(JSON.stringify(opt.body))
-					fetch(cmd, {
-						method: 'post',
-						body: JSON.stringify(opt.body),
-						headers: { 'Content-Type': 'application/json' },
-					})
-						.then((res) => res.text())
-						.then((body) => this.log('info', body))
-						.catch((err) => console.log(err))
-					break
-			}
+		let res, text
+		try {
+			res = await fetch(request.url, {
+				method: request.method,
+				headers: request.headers,
+				body: request.body,
+				signal: AbortSignal.timeout(5000),
+			})
+			text = await res.text()
+		} catch (error) {
+			this.updateStatus(InstanceStatus.ConnectionFailure, error.message)
+			this.log('error', `${act.actionId}: cannot reach SPX at ${this.config.host}:${this.config.port} (${error.message})`)
+			return
 		}
-	}
+
+		if (isAuthFailure(res.status, text)) {
+			this.updateStatus(InstanceStatus.BadConfig, 'SPX refused the request: check the API key')
+			this.log('warn', `${act.actionId}: SPX refused the request (${res.status}): ${text}`)
+			return
+		}
+		this.updateStatus(InstanceStatus.Ok)
+		if (res.ok) {
+			this.log('debug', `${act.actionId}: ${text}`)
+		} else {
+			this.log('warn', `${act.actionId}: SPX answered ${res.status}: ${text}`)
+		}
+	},
 }

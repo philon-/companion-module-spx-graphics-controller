@@ -1,7 +1,6 @@
 const { InstanceBase, Regex, runEntrypoint, InstanceStatus } = require('@companion-module/base')
 const UpgradeScripts = require('./upgrades')
 const actions = require('./actions')
-const feedbacks = require('./feedbacks')
 const variables = require('./variables')
 
 class ModuleInstance extends InstanceBase {
@@ -11,7 +10,6 @@ class ModuleInstance extends InstanceBase {
 		// Assign the methods from the listed files to this class
 		Object.assign(this, {
 			...actions,
-			...feedbacks,
 			...variables,
 			//...presets, //TODO: convert to companion 3
 		})
@@ -19,13 +17,11 @@ class ModuleInstance extends InstanceBase {
 
 	async init(config) {
 		this.config = config
-
-		this.updateStatus(InstanceStatus.Ok)
-
 		this.initActions() // export actions
-		//this.updateFeedbacks() // export feedbacks
 		this.initVariables() // export variable definitions
+		await this.checkConnection()
 	}
+
 	// When module gets deleted
 	async destroy() {
 		this.log('debug', 'destroy')
@@ -33,24 +29,44 @@ class ModuleInstance extends InstanceBase {
 
 	async configUpdated(config) {
 		this.config = config
+		await this.checkConnection()
+	}
+
+	// Sets the instance status from GET /api/v1/version (needs no API key).
+	async checkConnection() {
+		const { host, port } = this.config
+		if (!host || !port) {
+			this.updateStatus(InstanceStatus.BadConfig, 'Set the SPX host and port')
+			return
+		}
+		this.updateStatus(InstanceStatus.Connecting)
+		try {
+			const res = await fetch(`http://${host}:${port}/api/v1/version`, { signal: AbortSignal.timeout(5000) })
+			if (!res.ok) throw new Error('HTTP ' + res.status)
+			const info = await res.json()
+			this.updateStatus(InstanceStatus.Ok)
+			this.log('info', `Connected to ${info.product || 'SPX'} ${info.version || ''} at ${host}:${port}`)
+		} catch (error) {
+			this.updateStatus(InstanceStatus.ConnectionFailure, error.message)
+			this.log('warn', `Cannot reach SPX at ${host}:${port}: ${error.message}`)
+		}
 	}
 
 	// Return config fields for web config
 	getConfigFields() {
 		return [
 			{
-				type: 'text',
+				type: 'static-text',
 				id: 'info',
 				width: 12,
 				label: 'Information',
-				value: 'This modules connects to SPX',
+				value: 'This module connects to SPX Graphics Controller.',
 			},
 			{
 				type: 'textinput',
-				label: 'Target IP',
+				label: 'Target host',
 				id: 'host',
 				width: 6,
-				regex: this.REGEX_IP,
 				default: '127.0.0.1',
 				required: true,
 			},
@@ -59,25 +75,19 @@ class ModuleInstance extends InstanceBase {
 				label: 'Target port',
 				id: 'port',
 				width: 6,
-				regex: this.REGEX_PORT,
-				default: '5000',
+				regex: Regex.PORT,
+				default: '5656',
 				required: true,
+			},
+			{
+				type: 'textinput',
+				label: 'API key (only if set in SPX config.json, general.apikey)',
+				id: 'apikey',
+				width: 12,
+				default: '',
 			},
 		]
 	}
-
-	updateActions() {
-		UpdateActions(this)
-	}
-
-	updateFeedbacks() {
-		UpdateFeedbacks(this)
-	}
-
-	updateVariableDefinitions() {
-		UpdateVariableDefinitions(this)
-	}
 }
-
 
 runEntrypoint(ModuleInstance, UpgradeScripts)
