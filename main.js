@@ -2,6 +2,8 @@ const { InstanceBase, Regex, runEntrypoint, InstanceStatus } = require('@compani
 const UpgradeScripts = require('./upgrades')
 const actions = require('./actions')
 const variables = require('./variables')
+const { buildGetRequest, isAuthFailure } = require('./request')
+const { buildPresets, rundownItems } = require('./presets')
 
 class ModuleInstance extends InstanceBase {
 	constructor(internal) {
@@ -11,7 +13,6 @@ class ModuleInstance extends InstanceBase {
 		Object.assign(this, {
 			...actions,
 			...variables,
-			//...presets, //TODO: convert to companion 3
 		})
 	}
 
@@ -19,7 +20,8 @@ class ModuleInstance extends InstanceBase {
 		this.config = config
 		this.initActions() // export actions
 		this.initVariables() // export variable definitions
-		await this.checkConnection()
+		this.setPresetDefinitions(buildPresets())
+		if (await this.checkConnection()) await this.updatePresets()
 	}
 
 	// When module gets deleted
@@ -29,15 +31,17 @@ class ModuleInstance extends InstanceBase {
 
 	async configUpdated(config) {
 		this.config = config
-		await this.checkConnection()
+		if (await this.checkConnection()) await this.updatePresets()
+		else this.setPresetDefinitions(buildPresets())
 	}
 
 	// Sets the instance status from GET /api/v1/version (needs no API key).
+	// True when SPX answered.
 	async checkConnection() {
 		const { host, port } = this.config
 		if (!host || !port) {
 			this.updateStatus(InstanceStatus.BadConfig, 'Set the SPX host and port')
-			return
+			return false
 		}
 		this.updateStatus(InstanceStatus.Connecting)
 		try {
@@ -46,10 +50,41 @@ class ModuleInstance extends InstanceBase {
 			const info = await res.json()
 			this.updateStatus(InstanceStatus.Ok)
 			this.log('info', `Connected to ${info.product || 'SPX'} ${info.version || ''} at ${host}:${port}`)
+			return true
 		} catch (error) {
 			this.updateStatus(InstanceStatus.ConnectionFailure, error.message)
 			this.log('warn', `Cannot reach SPX at ${host}:${port}: ${error.message}`)
+			return false
 		}
+	}
+
+	// The presets, with a Play button for each item of the rundown open in
+	// SPX (GET /api/v1/rundown/get). On init, on a config change and by the
+	// refreshPresets action: SPX logs every request, so it is not polled.
+	async updatePresets() {
+		let items = null // no rundown open, or SPX not reached
+		const { host, port } = this.config
+		if (host && port) {
+			const request = buildGetRequest('/api/v1/rundown/get', this.config)
+			try {
+				const res = await fetch(request.url, { headers: request.headers, signal: AbortSignal.timeout(5000) })
+				const text = await res.text()
+				if (isAuthFailure(res.status, text)) {
+					this.updateStatus(InstanceStatus.BadConfig, 'SPX refused the request: check the API key')
+					this.log('warn', `Rundown item presets: SPX refused the request (${res.status})`)
+				} else if (res.status === 404) {
+					this.log('info', 'Rundown item presets: no rundown is open in SPX')
+				} else if (!res.ok) {
+					this.log('warn', `Rundown item presets: SPX answered ${res.status}: ${text}`)
+				} else {
+					items = rundownItems(JSON.parse(text))
+					this.log('info', `Rundown item presets: ${items.length} items`)
+				}
+			} catch (error) {
+				this.log('warn', `Rundown item presets: ${error.message}`)
+			}
+		}
+		this.setPresetDefinitions(buildPresets(items))
 	}
 
 	// Return config fields for web config

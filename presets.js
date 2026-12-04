@@ -1,178 +1,83 @@
-const fetch = require('node-fetch')
+// Presets: ready-made buttons to drag onto a page, in the Companion 3
+// format (@companion-module/base 1.x). Kept free of Companion APIs, like
+// request.js, so it can be tested with plain Node.
+//
+// - Playback and Navigation: one button per rundown command.
+// - Rundown items: a Play button for each item of the rundown open in SPX
+//   (GET /api/v1/rundown/get), and a button that refreshes these presets.
+//   Presets are copied onto a page; buttons already placed do not change.
 
-module.exports.initPresets = function (instance) {
-	let presets = [
-		{
-			category: 'Playback',
-			label: 'Start',
-			bank: {
-				style: 'text',
-				text: 'Start',
-				size: '18',
-				color: '16777215',
-				bgcolor: this.rgb(0, 0, 0),
-			},
-			actions: [{ action: 'play' }]
-		},
-		{
-			category: 'Playback',
-			label: 'Stop',
-			bank: {
-				style: 'text',
-				text: 'Stop',
-				size: '18',
-				color: '16777215',
-				bgcolor: this.rgb(0, 0, 0),
-			},
-			actions: [{ action: 'stop' }]
-		},
-		{
-			category: 'Playback',
-			label: 'Continue',
-			bank: {
-				style: 'text',
-				text: 'Continue',
-				size: '18',
-				color: '16777215',
-				bgcolor: this.rgb(0, 0, 0),
-			},
-			actions: [{ action: 'continue' }]
-		},
-		{
-			category: 'Playback',
-			label: 'Stop All Layers',
-			bank: {
-				style: 'text',
-				text: 'Stop All',
-				size: '18',
-				color: '16777215',
-				bgcolor: this.rgb(0, 0, 0),
-			},
-			actions: [{ action: 'stopAllLayers' }]
-		},
-		{
-			category: 'Navigation',
-			label: 'First',
-			bank: {
-				style: 'text',
-				text: 'First',
-				size: '18',
-				color: '16777215',
-				bgcolor: this.rgb(0, 0, 0),
-			},
-			actions: [{ action: 'focusFirst' }]
-		},
-		{
-			category: 'Navigation',
-			label: 'Next',
-			bank: {
-				style: 'text',
-				text: 'Next',
-				size: '18',
-				color: '16777215',
-				bgcolor: this.rgb(0, 0, 0),
-			},
-			actions: [{ action: 'focusNext' }]
-		},
-		{
-			category: 'Navigation',
-			label: 'Previous',
-			bank: {
-				style: 'text',
-				text: 'Previous',
-				size: '18',
-				color: '16777215',
-				bgcolor: this.rgb(0, 0, 0),
-			},
-			actions: [{ action: 'focusPrevious' }]
-		},
-		{
-			category: 'Navigation',
-			label: 'Last',
-			bank: {
-				style: 'text',
-				text: 'Last',
-				size: '18',
-				color: '16777215',
-				bgcolor: this.rgb(0, 0, 0),
-			},
-			actions: [{ action: 'focusLast' }]
-		},
+// As combineRgb() of @companion-module/base.
+const rgb = (r, g, b) => ((r & 0xff) << 16) | ((g & 0xff) << 8) | (b & 0xff)
+const WHITE = rgb(255, 255, 255)
+const BLACK = rgb(0, 0, 0)
 
+const ITEMS = 'Rundown items'
 
-	]
+// [actionId, category, button text]
+const COMMANDS = [
+	['play', 'Playback', 'Start'],
+	['continue', 'Playback', 'Continue'],
+	['stop', 'Playback', 'Stop'],
+	['stopAllLayers', 'Playback', 'Stop all layers'],
+	['focusFirst', 'Navigation', 'First'],
+	['focusPrevious', 'Navigation', 'Previous'],
+	['focusNext', 'Navigation', 'Next'],
+	['focusLast', 'Navigation', 'Last'],
+]
 
-	return [
-		...presets,
-		...rundownPlay(this.rundownItems)
-	]
+function button(category, name, text, actionId, options = {}) {
+	return {
+		type: 'button',
+		category,
+		name,
+		style: { text, size: 'auto', color: WHITE, bgcolor: BLACK },
+		feedbacks: [],
+		steps: [{ down: [{ actionId, options }], up: [] }],
+	}
 }
 
-function rundownPlay(rundownItems) {
-	if (rundownItems == undefined) {
-		rundownItems = []
+// The preset definitions, with a Play button for each of `items` (see
+// rundownItems); null when no rundown is open or SPX cannot be reached.
+function buildPresets(items = null) {
+	const presets = {}
+	for (const [actionId, category, text] of COMMANDS) {
+		presets[actionId] = button(category, text, text, actionId)
 	}
-	return rundownItems.map((item) => {
-		return {
-			category: 'Play manual Rundown Items',
-			label: "Play " + item.title,
-			bank: {
-				style: 'text',
-				text: item.title,
-				size: '14',
-				color: '16777215',
-				bgcolor: "#000000",
-			},
-			actions: [{
-				action: 'play_ID',
-				options: {
-					id: item.itemID,
-				}
-			}]
-		}
-	})
-}
-/**
- * this function will get the Rundown JSON from a new rundown/get api
- * @param {String} host 
- * @param {Integer} port 
- * @returns the rundown Items with id and title or []
- */
-module.exports.getRundown = async function (host, port) {
-	try {
-		const response = await fetch(`http://${host}:${port}/api/v1/rundown/get`)
-		const rundown = await response.json();
-		return convertRundown(rundown)
+	presets.itemsInfo = {
+		type: 'text',
+		category: ITEMS,
+		name: 'Items of the rundown open in SPX',
+		text: !items
+			? 'No rundown is open in the SPX controller (or SPX cannot be reached). Open one, then press Refresh.'
+			: items.length
+				? 'Each button plays its item in the rundown open in the SPX controller. After opening another rundown, press Refresh to list its items.'
+				: 'The rundown open in the SPX controller has no items. Add some, then press Refresh.',
 	}
-	catch (error){
-		// we might add error handling if the Rundown Feature is in use a lot.
+	presets.refreshPresets = button(ITEMS, 'Refresh these presets', 'Refresh items', 'refreshPresets')
+	for (const item of items || []) {
+		presets['play_' + item.itemID] = button(ITEMS, 'Play ' + item.title, item.title, 'play_ID', { id: item.itemID })
 	}
-	return []
+	return presets
 }
 
-/**
- * this function converts the Rundown to only itemID and title
- * this will help to add more advanced methods
- * to decide how to create the title form the fields
- * @param {RundownObject} rundown 
- * @returns an array of {itemID: String, title: String}
- */
-function convertRundown(rundown) {
-	if(rundown["templates"] == undefined){
-		return []
-	}
-	const templates = rundown.templates.filter((template) => {
-		return template.out == "manual"
-	})
-	const ret = templates.map((template) => {
-		const fields = template.DataFields.filter((field) => {
-			return field.ftype == "textfield"
-		})
-		return {
-			itemID: template.itemID,
-			title: fields[0].value
-		}
-	})
-	return ret
+// The items of a rundown as /api/v1/rundown/get returns it: [{ itemID, title }].
+function rundownItems(rundown) {
+	const templates = rundown && Array.isArray(rundown.templates) ? rundown.templates : []
+	return templates
+		.filter((t) => t && t.itemID !== undefined && t.itemID !== null && t.itemID !== '')
+		.map((t) => ({ itemID: String(t.itemID), title: itemTitle(t) }))
 }
-module.exports.convertRundown = convertRundown
+
+// The first text field with a value (as the controller shows it), else
+// the item's description, template file name or ID.
+function itemTitle(template) {
+	const fields = Array.isArray(template.DataFields) ? template.DataFields : []
+	const text = fields.find((f) => f && f.ftype === 'textfield' && String(f.value ?? '').trim() !== '')
+	if (text) return String(text.value).trim()
+	if (template.description) return String(template.description)
+	if (template.relpath) return String(template.relpath).split('/').pop()
+	return String(template.itemID)
+}
+
+module.exports = { buildPresets, rundownItems }

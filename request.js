@@ -72,9 +72,28 @@ function buildRequest(actionId, options, config) {
 
 	const path = PATHS[actionId]
 	if (!path) throw new Error('Unknown action ' + actionId)
-	let url = base + path(opt)
+	return buildGetRequest(path(opt), config)
+}
+
+// A GET request to SPX, with the API key (if configured).
+function buildGetRequest(path, config) {
+	const apikey = String(config.apikey || '').trim()
+	const headers = {}
+	if (apikey) headers['X-API-Key'] = apikey
+	let url = 'http://' + config.host + ':' + config.port + path
 	if (apikey) url += (url.includes('?') ? '&' : '?') + 'apikey=' + enc(apikey)
 	return { method: 'GET', url, headers }
+}
+
+// 401/403, or (SPX versions before 401 responses) a 200 with an API key error.
+function isAuthFailure(status, text) {
+	if (status === 401 || status === 403) return true
+	if (status !== 200) return false
+	try {
+		return /api ?key/i.test(JSON.parse(text).error || '')
+	} catch (e) {
+		return false
+	}
 }
 
 // The URL without the API key, for logging.
@@ -82,4 +101,4 @@ function redact(url) {
 	return String(url).replace(/([?&]apikey=)[^&]*/i, '$1***')
 }
 
-module.exports = { buildRequest, parseDirectPlayoutBody, redact }
+module.exports = { buildRequest, buildGetRequest, isAuthFailure, parseDirectPlayoutBody, redact }

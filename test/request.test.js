@@ -2,7 +2,7 @@
 
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { buildRequest, parseDirectPlayoutBody, redact } = require('../request')
+const { buildRequest, buildGetRequest, isAuthFailure, parseDirectPlayoutBody, redact } = require('../request')
 
 const config = { host: '10.0.0.5', port: '5656', apikey: '' }
 
@@ -79,5 +79,31 @@ describe('buildRequest', () => {
 	it('redacts the key for logging', () => {
 		assert.equal(redact('http://h:1/api/v1/item/play?apikey=secret'), 'http://h:1/api/v1/item/play?apikey=***')
 		assert.equal(redact('http://h:1/x?a=1&apikey=secret'), 'http://h:1/x?a=1&apikey=***')
+	})
+})
+
+describe('buildGetRequest', () => {
+	it('builds a GET to SPX, with the API key as a header and a query parameter', () => {
+		assert.deepEqual(buildGetRequest('/api/v1/rundown/get', config), {
+			method: 'GET',
+			url: 'http://10.0.0.5:5656/api/v1/rundown/get',
+			headers: {},
+		})
+		assert.deepEqual(buildGetRequest('/api/v1/rundown/get', { ...config, apikey: ' k&y ' }), {
+			method: 'GET',
+			url: 'http://10.0.0.5:5656/api/v1/rundown/get?apikey=k%26y',
+			headers: { 'X-API-Key': 'k&y' },
+		})
+	})
+})
+
+describe('isAuthFailure', () => {
+	it('is a 401 or 403, or an API key error in a 200 (older SPX)', () => {
+		assert.equal(isAuthFailure(401, ''), true)
+		assert.equal(isAuthFailure(403, 'x'), true)
+		assert.equal(isAuthFailure(200, '{"error":"API key does not match. Access denied."}'), true)
+		assert.equal(isAuthFailure(200, '{"status":200}'), false)
+		assert.equal(isAuthFailure(200, 'not json'), false)
+		assert.equal(isAuthFailure(404, '{"error":"apikey"}'), false)
 	})
 })

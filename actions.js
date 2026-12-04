@@ -1,16 +1,5 @@
 const { InstanceStatus } = require('@companion-module/base')
-const { buildRequest, redact } = require('./request')
-
-// 401/403, or (SPX versions before 401 responses) a 200 with an API key error.
-function isAuthFailure(status, text) {
-	if (status === 401 || status === 403) return true
-	if (status !== 200) return false
-	try {
-		return /api ?key/i.test(JSON.parse(text).error || '')
-	} catch (e) {
-		return false
-	}
-}
+const { buildRequest, isAuthFailure, redact } = require('./request')
 
 module.exports = {
 	// Define and expose available actions to SPX
@@ -143,6 +132,15 @@ module.exports = {
 			},
 		}
 
+
+		actions.refreshPresets = {
+			name: 'Refresh rundown item presets',
+			description: 'Lists the items of the rundown open in SPX as presets (Rundown items).',
+			options: [],
+			callback: async function () {
+				await self.updatePresets()
+			},
+		}
 
 		actions.controlRundownItem = {
 			name: 'Play/Stop/Continue an item from a known rundown',

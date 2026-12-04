@@ -35,4 +35,9 @@ Commands for rundown items.
 * Continue to item by ID
 * Stop item by ID
 
-## Some presets are created for the above functions
+## Presets
+Ready-made buttons, in the presets panel:
+
+* **Playback**: Start, Continue, Stop, Stop all layers (the focused item)
+* **Navigation**: First, Previous, Next, Last
+* **Rundown items**: a Play button for each item of the rundown open in the SPX controller, titled by its first text field. The list is read when the module connects; after opening another rundown in SPX, press the *Refresh items* button (the *Refresh rundown item presets* action) to list its items. Buttons already on a page do not change.
